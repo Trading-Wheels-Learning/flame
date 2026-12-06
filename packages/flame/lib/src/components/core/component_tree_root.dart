@@ -20,6 +20,11 @@ class ComponentTreeRoot extends Component {
   @internal
   final RecycledQueue<LifecycleEvent> queue;
   final Set<int> _blocked;
+
+  /// The number of events of kind [LifecycleEventKind.remove] in the [queue],
+  /// so that [cancelQueuedRemoves] can skip its walk of the queue when there
+  /// are none.
+  int _queuedRemoves = 0;
   late final Map<ComponentKey, Component> _index = {};
   Completer<void>? _lifecycleEventsCompleter;
 
@@ -52,6 +57,7 @@ class ComponentTreeRoot extends Component {
       ..kind = LifecycleEventKind.remove
       ..child = child
       ..parent = parent;
+    _queuedRemoves++;
   }
 
   @internal
@@ -59,6 +65,7 @@ class ComponentTreeRoot extends Component {
     for (final event in queue) {
       if (event.kind == LifecycleEventKind.remove && event.child == child) {
         event.kind = LifecycleEventKind.unknown;
+        _queuedRemoves--;
       }
     }
   }
@@ -66,12 +73,16 @@ class ComponentTreeRoot extends Component {
   /// Finds all children in [candidates] that have a pending REMOVE event,
   /// cancels those events, and adds the matched children to [result].
   ///
-  /// Scans the queue once in O(Q) time. Safe to call during queue iteration.
+  /// Scans the queue once in O(Q) time, or not at all when no REMOVE event is
+  /// queued. Safe to call during queue iteration.
   @internal
   void cancelQueuedRemoves(
     List<Component> candidates,
     Set<Component> result,
   ) {
+    if (_queuedRemoves == 0) {
+      return;
+    }
     final candidateSet = candidates.toSet();
     queue.forEachWhere(
       (event) =>
@@ -80,6 +91,7 @@ class ComponentTreeRoot extends Component {
       (event) {
         result.add(event.child!);
         event.kind = LifecycleEventKind.unknown;
+        _queuedRemoves--;
       },
     );
   }
@@ -104,6 +116,10 @@ class ComponentTreeRoot extends Component {
   }
 
   bool get hasLifecycleEvents => queue.isNotEmpty;
+
+  /// The number of REMOVE events in the queue.
+  @visibleForTesting
+  int get queuedRemoveCount => _queuedRemoves;
 
   /// A future that will complete once all lifecycle events have been
   /// processed.
@@ -162,6 +178,9 @@ class ComponentTreeRoot extends Component {
 
         switch (status) {
           case LifecycleEventStatus.done:
+            if (event.kind == LifecycleEventKind.remove) {
+              _queuedRemoves--;
+            }
             queue.removeCurrent();
             repeatLoop = true;
           case LifecycleEventStatus.block:

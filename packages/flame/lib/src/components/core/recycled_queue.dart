@@ -190,14 +190,20 @@ class RecycledQueue<T extends Disposable> extends Iterable<T>
   /// Calls [action] for each element matching [test] by directly traversing
   /// the internal storage. Unlike iteration, this can be safely called while
   /// another iteration is in progress.
+  ///
+  /// [test] runs before the check against the elements removed during the
+  /// current iteration, which is a linear search, so [test] may be called on
+  /// an element that was already removed (and disposed). [action] is never
+  /// called on one.
   void forEachWhere(bool Function(T) test, void Function(T) action) {
     if (isEmpty) {
       return;
     }
     var i = _startIndex;
     while (true) {
-      if (!_indicesToRemove.contains(i) && test(_elements[i])) {
-        action(_elements[i]);
+      final element = _elements[i];
+      if (test(element) && !_indicesToRemove.contains(i)) {
+        action(element);
       }
       if (i == _endIndex) {
         break;
